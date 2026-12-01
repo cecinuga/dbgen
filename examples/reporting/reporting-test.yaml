@@ -5,7 +5,7 @@
 #   bin/dbgen validate -c examples/reporting/reporting-test.yaml
 #   bin/dbgen generate -c examples/reporting/reporting-test.yaml --verify
 database: "http://clickhouse:${CH_PASSWORD}@localhost:8125/reporting_dwh_db"
-schema: /home/m-marchetti/Desktop/Progetti/Repo/reporting-system/reporting-etl-service/sql/migrations
+schema: /home/m-marchetti/Desktop/Progetti/Agevola/Repo/reporting-system/reporting-etl-service/sql/migrations
 
 generation:
   seed: 42
@@ -14,35 +14,35 @@ generation:
   history_days: 365
 
 tables:
-  dim_floor: 6
-  dim_room_type: 2
-  dim_room: 10
+  dim_floor: 3
+  dim_room_type: 3
+  dim_room: 15
   dim_bed_type: 2
-  dim_bed: 20
+  dim_bed: 30
   dim_alarm_types: 5
-  dim_device: 60
-  dim_team: 15
+  dim_device: 30
+  dim_team: 5
   dim_posture_protocol: 3
-  dim_patient: 60
-  dim_staff: 212
-  dim_location: 60
-  dim_room_version: 40
-  dim_floor_version: 4
-  fact_patient_occupancy: 5000000
-  fact_device_assignment: 5000000
-  fact_staff_team_membership: 5000000
-  fact_staff_responsibility: 5000000
-  fact_alarms: 5000000
+  dim_patient: 30
+  dim_staff: 5
+  dim_location: 30
+  dim_room_version: 2
+  dim_floor_version: 2
+  fact_patient_occupancy: 500000
+  fact_device_assignment: 500000
+  fact_staff_team_membership: 500000
+  fact_staff_responsibility: 500000
+  fact_alarms: 500000
   fact_device_vitals_compact: 800000
-  fact_bed_status: 900000
-  fact_room_status: 750000
-  fact_floor_status: 600000
-  fact_blackouts: 4510000
+  fact_bed_status: 90000
+  fact_room_status: 7500
+  fact_floor_status: 6000
+  fact_blackouts: 45000
   fact_posture_assignments: 5000000
   fact_posture_movements: 5000000
-  fact_media_records: 8000000
-  fact_staff_activity: 900000
-  fact_device_bed_state_changes: 120000
+  fact_media_records: 800
+  fact_staff_activity: 9000
+  fact_device_bed_state_changes: 12000
   fact_vitals_daily: 3650000
   etl_load_checkpoint: skip
   etl_dead_letter: skip
@@ -64,6 +64,8 @@ relations:
   - { from: "fact_alarms.patient_key", to: "dim_patient.patient_key", distribution: skewed, skew: 2 }
 
 columns:
+  fact_alarms.alarm_type: { null_rate: 0 }
+  fact_alarms.rule_name: { value: null }   # optional: the chart never reads it once alarm_type is always set
   fact_alarms.severity: { values: [LOW, MEDIUM, HIGH, CRITICAL], weights: [50, 30, 15, 5] }
   fact_alarms.alarm_status: { values: [OPEN, IN_PROGRESS, RESOLVED], weights: [5, 5, 90] }
   fact_alarms.acknowledgment_timestamp: { after: trigger_timestamp, gap: [10s, 30m], null_rate: 0.05 }
