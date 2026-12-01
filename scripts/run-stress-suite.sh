@@ -5,7 +5,7 @@
 #
 # Usage:
 #   scripts/run-stress-suite.sh [--no-verify] CONFIG...
-#   scripts/run-stress-suite.sh examples/agevola/stress/*.yaml
+#   scripts/run-stress-suite.sh examples/reporting/stress/*.yaml
 #
 # Environment:
 #   BIN=bin/dbgen        the dbgen binary (scripts/cargo-docker.sh build --release)

@@ -15,7 +15,7 @@ hold, and the same seed always gives the same data.
 
 It uses no production data. It never changes the schema, except when you run `dbgen apply`, which runs your DDL.
 
-The main use is the Agevola reporting DWH on ClickHouse ([examples/agevola/](examples/agevola/)).
+The main use is the reporting DWH on ClickHouse ([examples/reporting/](examples/reporting/)).
 [examples/shop/](examples/shop/) has the same small shop schema for each database.
 
 ## Quick start
@@ -119,7 +119,11 @@ the statements can run twice, as `CREATE TABLE IF NOT EXISTS` can.
 ## Configuration
 
 Each file in [examples/shop/](examples/shop/) is a short complete example, and
+<<<<<<< HEAD
 [examples/agevola/dbgen.yaml](examples/agevola/dbgen.yaml) a real one. The file is YAML; JSON is valid YAML, so a
+=======
+[examples/reporting/dbgen.yaml](examples/reporting/dbgen.yaml) a real one. The file is YAML; JSON is valid YAML, so a
+>>>>>>> be271907226a1ec9ac1ac30279e0fec0a5836de1
 `.json` file works too. Every key is optional, and flags can replace the whole file.
 
 ```yaml
@@ -381,7 +385,11 @@ Row `i` of a table is a function of the seed and `i` only. That is why the data 
 `workers` or interruptions, and why a child row can compute the key of the parent row it references without
 reading it.
 
+<<<<<<< HEAD
 dbgen knows the structure, not the domain. In the Agevola DWH, an alarm's `patient_key` is a valid patient, but
+=======
+dbgen knows the structure, not the domain. In the reporting DWH, an alarm's `patient_key` is a valid patient, but
+>>>>>>> be271907226a1ec9ac1ac30279e0fec0a5836de1
 that patient is not necessarily in that bed at that time. Reports that join facts on domain rules will see
 coherent keys and arbitrary combinations.
 
@@ -401,6 +409,7 @@ is already there.
 
 Every batch is inserted atomically, so after a failure a batch is either entirely in the table or absent.
 
+<<<<<<< HEAD
 ## Agevola stress series
 
 The Agevola reporting DWH runs on ClickHouse.
@@ -410,6 +419,17 @@ The Agevola reporting DWH runs on ClickHouse.
 | [examples/agevola/dbgen.yaml](examples/agevola/dbgen.yaml) | `agevola_dwh` on the local ClickHouse of `docker compose` |
 | [examples/agevola/reporting-test.yaml](examples/agevola/reporting-test.yaml) | The REPORTING-TEST ClickHouse on `localhost:8125`, password in `CH_PASSWORD` |
 | [examples/agevola/stress/](examples/agevola/stress/) `stress-1.yaml` to `stress-6.yaml` | `agevola_stress_1` to `_6`, so the datasets can coexist |
+=======
+## Reporting stress series
+
+The reporting DWH runs on ClickHouse.
+
+| Configuration | Target |
+|---|---|
+| [examples/reporting/dbgen.yaml](examples/reporting/dbgen.yaml) | `reporting_dwh` on the local ClickHouse of `docker compose` |
+| [examples/reporting/reporting-test.yaml](examples/reporting/reporting-test.yaml) | The REPORTING-TEST ClickHouse on `localhost:8125`, password in `CH_PASSWORD` |
+| [examples/reporting/stress/](examples/reporting/stress/) `stress-1.yaml` to `stress-6.yaml` | `reporting_stress_1` to `_6`, so the datasets can coexist |
+>>>>>>> be271907226a1ec9ac1ac30279e0fec0a5836de1
 
 They read the DDL from the ETL repository, and expect it next to this repository, at
 `../reporting-etl-service/sql/migrations`.
@@ -432,8 +452,13 @@ Note that `stress-5` is larger than `stress-6`.
 To run a series, applying the DDL to each database and keeping one report per configuration:
 
 ```bash
+<<<<<<< HEAD
 scripts/run-stress-suite.sh examples/agevola/stress/*.yaml
 scripts/run-stress-suite.sh --no-verify examples/agevola/stress/stress-5.yaml
+=======
+scripts/run-stress-suite.sh examples/reporting/stress/*.yaml
+scripts/run-stress-suite.sh --no-verify examples/reporting/stress/stress-5.yaml
+>>>>>>> be271907226a1ec9ac1ac30279e0fec0a5836de1
 ```
 
 The script works with any configuration, on any database. It **empties the generated tables of each target
