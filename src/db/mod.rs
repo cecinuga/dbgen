@@ -45,7 +45,7 @@ pub enum DbErrorKind {
     /// fatal when connecting (exit code 3).
     Unreachable,
     /// The server is up but the database does not exist: the message suggests
-    /// `dbgen apply --create-database`.
+    /// `dbgen generate --create-database`.
     UnknownDatabase,
 }
 
@@ -81,9 +81,7 @@ impl DbError {
     pub fn into_error(self, context: &str) -> Error {
         match self.kind {
             DbErrorKind::Unreachable => Error::Connect(format!("{context}: {}", self.message)),
-            DbErrorKind::UnknownDatabase => {
-                Error::Db(format!("{context}: {}\n`dbgen apply --create-database` creates it and applies the DDL", self.message))
-            }
+            DbErrorKind::UnknownDatabase => Error::Db(format!("{context}: {}\n`dbgen generate --create-database` creates it", self.message)),
             DbErrorKind::Failed | DbErrorKind::Transient => Error::Db(format!("{context}: {}", self.message)),
         }
     }
@@ -179,12 +177,11 @@ pub trait Backend: Send + Sync {
     /// reached with [`DbErrorKind::Unreachable`].
     fn version(&self) -> DbResult<String>;
 
-    /// Creates the database if it does not exist (`dbgen apply --create-database`);
+    /// Creates the database if it does not exist (`dbgen generate --create-database`);
     /// succeeds if it does.
     fn create_database(&self) -> DbResult<()>;
 
-    /// Runs one statement that returns no rows: a DDL statement of `dbgen apply`, as
-    /// written, or a statement of dbgen's.
+    /// Runs one statement that returns no rows: a DDL statement, as written, or a statement of dbgen's.
     fn execute(&self, sql: &str) -> DbResult<()>;
 
     /// Runs a query and returns every value as text, `None` for NULL, in the order the

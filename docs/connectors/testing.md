@@ -130,7 +130,7 @@ size, worker count or interruptions, and whatever the connector's own choices.
 - **Across versions**, when a change must not change the data (a refactoring, a driver upgrade, a core change),
   compare the old and the new binary:
   - `dbgen inspect -c <config> --json` must print byte-identical schemas for every fixture;
-  - after `apply` and `generate` with each binary, every table must hold identical rows. Compare ordered dumps
+  - after `generate --create-database` with each binary, every table must hold identical rows. Compare ordered dumps
     or per-table hashes, leaving out the columns the database fills.
 
   On ClickHouse, the raw rows of a materialized view's target depend on when background merges ran, so they

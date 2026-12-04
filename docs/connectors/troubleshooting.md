@@ -4,7 +4,7 @@ Common failures when writing a connector, and how the built-in connectors solved
 
 ## Statement splitting
 
-**Symptom**: `fixtures_compile` or `dbgen apply` fails in the middle of a function or trigger body, or a
+**Symptom**: `fixtures_compile`, or `dbgen generate` running the DDL, fails in the middle of a function or trigger body, or a
 statement is cut at a `;` that is not its end.
 
 The default `Connector::split` tokenizes the whole file with the connector's `sqlparser` dialect and splits at

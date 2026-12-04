@@ -281,40 +281,35 @@ const COMMAND_LINE: &str = "<command line>";
 impl Config {
     /// Reads and validates a configuration file.
     pub fn load(path: &Path) -> Result<Config> {
-        let text = std::fs::read_to_string(path).map_err(|e| Error::Config(format!("cannot read {}: {e}", path.display())))?;
-        Config::parse(&text, path)
+        Config::parse(&read(path)?, path)
     }
 
     /// The configuration of a command: `file` (if any) with `overrides` applied over it.
     /// Without a file, the overrides are the whole configuration, and relative paths in it
     /// are relative to the current directory.
     pub fn resolve(file: Option<&Path>, overrides: &Overrides) -> Result<Config> {
-        match file {
+        let Some(path) = file else {
+            let mut doc = Yaml::Mapping(Default::default());
+            overrides.apply(&mut doc)?;
+            return Config::from_document(doc, Path::new(COMMAND_LINE));
+        };
+        let text = read(path)?;
+        if overrides.is_empty() {
             // Parsed straight from the text, so errors keep their line numbers.
-            Some(path) if overrides.is_empty() => Config::load(path),
-            Some(path) => {
-                let text = std::fs::read_to_string(path).map_err(|e| Error::Config(format!("cannot read {}: {e}", path.display())))?;
-                let mut doc: Yaml = serde_yaml_ng::from_str(&text).map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
-                overrides.apply(&mut doc)?;
-                Config::from_document(doc, path)
-            }
-            None => {
-                let mut doc = Yaml::Mapping(Default::default());
-                overrides.apply(&mut doc)?;
-                Config::from_document(doc, Path::new(COMMAND_LINE))
-            }
+            return Config::parse(&text, path);
         }
+        let mut doc: Yaml = serde_yaml_ng::from_str(&text).map_err(|e| invalid(path, e))?;
+        overrides.apply(&mut doc)?;
+        Config::from_document(doc, path)
     }
 
     fn from_document(doc: Yaml, path: &Path) -> Result<Config> {
-        let raw: RawConfig = serde_yaml_ng::from_value(doc).map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
-        Config::from_raw(raw, path)
+        Config::from_raw(serde_yaml_ng::from_value(doc).map_err(|e| invalid(path, e))?, path)
     }
 
     /// Parses a configuration; `path` locates relative paths and names the file in messages.
     pub fn parse(text: &str, path: &Path) -> Result<Config> {
-        let raw: RawConfig = serde_yaml_ng::from_str(text).map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
-        Config::from_raw(raw, path)
+        Config::from_raw(serde_yaml_ng::from_str(text).map_err(|e| invalid(path, e))?, path)
     }
 
     fn from_raw(raw: RawConfig, path: &Path) -> Result<Config> {
@@ -361,28 +356,21 @@ impl Config {
         }
         let mut relations = Vec::new();
         for (i, r) in raw.relations.into_iter().enumerate() {
-            let rel = match r {
+            // `"child.col -> parent.col"` is the short form of `{ from: child.col, to: parent.col }`.
+            let raw: RawRelation = match r {
                 Yaml::String(s) => {
                     let (from, to) =
                         s.split_once("->").ok_or_else(|| Error::Config(format!("relations[{i}]: '{s}' is not 'child.col -> parent.col'")))?;
-                    RelationConfig {
-                        from: parse_ref(from, i)?,
-                        to: parse_ref(to, i)?,
-                        distribution: Distribution::Uniform,
-                        skew: 1.5,
-                        via: Via::Auto,
-                    }
+                    RawRelation { from: from.into(), to: to.into(), distribution: Distribution::default(), skew: None, via: None }
                 }
-                other => {
-                    let raw: RawRelation = serde_yaml_ng::from_value(other).map_err(|e| Error::Config(format!("relations[{i}]: {e}")))?;
-                    RelationConfig {
-                        from: parse_ref(&raw.from, i)?,
-                        to: parse_ref(&raw.to, i)?,
-                        distribution: raw.distribution,
-                        skew: raw.skew.unwrap_or(1.5),
-                        via: Via::parse(raw.via.as_deref()),
-                    }
-                }
+                other => serde_yaml_ng::from_value(other).map_err(|e| Error::Config(format!("relations[{i}]: {e}")))?,
+            };
+            let rel = RelationConfig {
+                from: parse_ref(&raw.from, i)?,
+                to: parse_ref(&raw.to, i)?,
+                distribution: raw.distribution,
+                skew: raw.skew.unwrap_or(1.5),
+                via: Via::parse(raw.via.as_deref()),
             };
             if rel.from.columns.len() != rel.to.columns.len() {
                 return Err(Error::Config(format!("relations[{i}]: {} and {} have different numbers of columns", rel.from, rel.to)));
@@ -558,6 +546,16 @@ fn absolute(p: &Path) -> Result<PathBuf> {
         }
     }
     Ok(out)
+}
+
+/// The text of the configuration file at `path`.
+fn read(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).map_err(|e| Error::Config(format!("cannot read {}: {e}", path.display())))
+}
+
+/// A configuration that does not parse, or does not have the expected shape.
+fn invalid(path: &Path, e: serde_yaml_ng::Error) -> Error {
+    Error::Config(format!("{}: {e}", path.display()))
 }
 
 fn parse_ref(s: &str, i: usize) -> Result<ColumnRef> {

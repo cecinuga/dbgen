@@ -26,7 +26,7 @@ pub struct Schema {
     pub types: Vec<(String, DataType)>,
     /// Non-fatal observations made while compiling (unknown tables dropped, ...).
     pub warnings: Vec<String>,
-    /// Every statement of the input, for `dbgen apply`.
+    /// Every statement of the input, run as written on an empty database.
     #[serde(skip)]
     pub statements: Vec<SourceStatement>,
     /// Statements that do not change table structure, counted by leading keywords.
@@ -114,6 +114,15 @@ pub enum KeyPart {
     Column(String),
     /// An expression over columns, by its SQL text.
     Expr(String),
+}
+
+impl KeyPart {
+    /// The column name or the expression's SQL, as the DDL spells it.
+    pub fn text(&self) -> &str {
+        match self {
+            KeyPart::Column(s) | KeyPart::Expr(s) => s,
+        }
+    }
 }
 
 /// A declared reference to another table.

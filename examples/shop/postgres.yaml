@@ -1,8 +1,7 @@
 # The shop schema in postgres, loaded with synthetic data.
 #
 #   docker compose up -d postgres
-#   bin/dbgen apply    -c examples/shop/postgres.yaml --create-database
-#   bin/dbgen generate -c examples/shop/postgres.yaml --verify
+#   bin/dbgen generate -c examples/shop/postgres.yaml --create-database --verify
 database: "postgres://dbgen:dbgen@localhost:15432/shop"
 schema: ../../tests/fixtures/shop.postgres.sql
 

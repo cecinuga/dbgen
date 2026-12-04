@@ -108,8 +108,7 @@ db-down: ## Stop the test servers (their data volumes are kept)
 	docker compose down
 
 demo: release ## Load the shop example into SQLite and verify it
-	bin/dbgen apply -c examples/shop/sqlite.yaml --create-database
-	bin/dbgen generate -c examples/shop/sqlite.yaml --fresh --verify
+	bin/dbgen generate -c examples/shop/sqlite.yaml --create-database --fresh --verify
 
 ## Code quality
 

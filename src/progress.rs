@@ -33,7 +33,7 @@ impl Write for LogWriter {
 /// The progress display, running on its own thread until [`Progress::stop`].
 pub struct Progress {
     stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl Progress {
@@ -49,15 +49,15 @@ impl Progress {
                 log_lines(&stats, interval, &flag);
             }
         });
-        Progress { stop, thread: Some(thread) }
+        Progress { stop, thread }
     }
 
     /// Stops the display and waits for its last update.
-    pub fn stop(mut self) {
+    pub fn stop(self) {
         self.stop.store(true, Ordering::SeqCst);
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+        // Wakes the display thread from its wait rather than letting the wait run out.
+        self.thread.thread().unpark();
+        let _ = self.thread.join();
     }
 }
 
@@ -93,7 +93,7 @@ fn draw_bars(stats: &Stats, stop: &AtomicBool) {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::park_timeout(Duration::from_millis(250));
     }
     for bar in bars.into_iter().flatten() {
         bar.finish_and_clear();
@@ -107,11 +107,16 @@ fn log_lines(stats: &Stats, interval: Duration, stop: &AtomicBool) {
     let mut last = Instant::now();
     loop {
         let wake = Instant::now() + interval;
-        while Instant::now() < wake {
+        // `park_timeout` may return early, spuriously or for `stop`: check and wait again.
+        loop {
             if stop.load(Ordering::SeqCst) {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            let now = Instant::now();
+            if now >= wake {
+                break;
+            }
+            std::thread::park_timeout(wake - now);
         }
         let done = stats.done();
         let now = Instant::now();

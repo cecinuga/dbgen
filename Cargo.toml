@@ -42,7 +42,7 @@ sqlparser = "0.64"
 strsim = "0.11"
 thiserror = "2"
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 ureq = { version = "2.12", optional = true }
 
 # Each connector's integration tests need its feature.

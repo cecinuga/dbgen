@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs a series of loads, one configuration after another, so their throughput figures
-# do not disturb each other. For each configuration: create its database and apply its
-# DDL, empty the generated tables, load, verify, and keep a JSON report and a log.
+# do not disturb each other. For each configuration: create its database and run its
+# DDL if they are missing, empty the generated tables, load, verify, and keep a JSON
+# report and a log.
 #
 # Usage:
 #   scripts/run-stress-suite.sh [--no-verify] CONFIG...
@@ -24,7 +25,7 @@ CONFIGS=()
 for arg in "$@"; do
   case "$arg" in
     --no-verify) VERIFY=() ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     -*) echo "run-stress-suite: unknown option '$arg'" >&2; exit 2 ;;
     *) CONFIGS+=("$arg") ;;
   esac
@@ -42,10 +43,8 @@ mkdir -p "$REPORTS"
 for config in "${CONFIGS[@]}"; do
   name="$(basename "$config" .yaml)"
   log="$REPORTS/$name.log"
-  echo "=== $name: applying the DDL (log: $log)"
-  "$BIN" apply -c "$config" --create-database >"$log" 2>&1 || { tail -5 "$log" >&2; exit 1; }
-  echo "=== $name: loading"
-  "$BIN" generate -c "$config" --fresh --no-progress "${VERIFY[@]}" --report "$REPORTS/$name.json" >>"$log" 2>&1
+  echo "=== $name: loading (log: $log)"
+  "$BIN" generate -c "$config" --create-database --fresh "${VERIFY[@]}" --report "$REPORTS/$name.json" >"$log" 2>&1
   code=$?
   sed -n '/^Total Target Rows/,/^Overall Status/p' "$log"
   grep -E '^Passed: ' "$log"

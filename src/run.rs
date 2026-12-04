@@ -1,4 +1,5 @@
-//! The commands: inspect, init, validate, apply, generate, verify.
+//! The commands: inspect, init, validate, generate, verify; and [`apply`], which runs the
+//! DDL files as written.
 //!
 //! Each takes a resolved [`Config`] (file and command-line flags merged). The schema comes
 //! from the configured DDL files, or, when there are none, from the database itself
@@ -10,16 +11,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
-use crate::db::Database;
+use crate::db::{Database, LiveColumns};
 use crate::engine::{self, Load, Stats};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, bullets};
 use crate::plan::{self, Plan};
 use crate::progress::Progress;
-use crate::report::{OverallStatus, Summary};
+use crate::report::{OverallStatus, Summary, TableStatus};
 use crate::schema::{self, KeyPart, Schema};
-use crate::sql::Source;
+use crate::sql::{Source, one_line};
 use crate::state::{self, State};
-use crate::timeutil::Rfc3339;
+use crate::timeutil::{Rfc3339, Ymd, day_of, today_utc_midnight};
 use crate::verify;
 
 /// The schema of the configuration: compiled from its DDL files, or read from the
@@ -27,6 +28,7 @@ use crate::verify;
 pub fn load_schema(config: &Config) -> Result<Schema> {
     if config.schema.is_empty() {
         let db = Database::connect(config)?;
+        server_version(&db)?;
         return schema_from_database(config, &db);
     }
     schema_from_files(config)
@@ -44,10 +46,9 @@ fn schema_from_files(config: &Config) -> Result<Schema> {
     Ok(schema)
 }
 
-/// Asks the database for its DDL and compiles it as if it were a file.
+/// Asks the database for its DDL and compiles it as if it were a file. The caller has
+/// reached the server first ([`server_version`]).
 fn schema_from_database(config: &Config, db: &Database) -> Result<Schema> {
-    let at = format!("connecting to {}", db.describe());
-    db.version().map_err(|e| e.into_error(&at))?;
     let ddl = db.introspect_ddl().map_err(|e| e.into_error("reading the schema from the database"))?;
     let schema = schema::compile(config.dialect, &[Source::new(format!("<{}>", db.describe()), ddl)])?;
     tracing::info!(tables = schema.tables.len(), "schema read from the database");
@@ -104,17 +105,36 @@ pub fn ddl_script(schema: &Schema) -> String {
 
 /// Writes `text` to `path`, creating missing directories and replacing an existing file.
 fn write_file(path: &Path, text: &str) -> Result<()> {
-    let cannot = |e: std::io::Error| Error::Config(format!("cannot write {}: {e}", path.display()));
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir).map_err(cannot)?;
+        std::fs::create_dir_all(dir).map_err(cannot_write(path))?;
     }
-    std::fs::write(path, text).map_err(cannot)
+    std::fs::write(path, text).map_err(cannot_write(path))
 }
 
-/// `dbgen init`: a starting configuration for the schema, every table listed with
-/// `rows` rows (tables the DDL seeds, or that only views write, as `existing`). The
-/// password of the database URL is replaced by `${DBGEN_PASSWORD}`.
-pub fn init(config: &Config, rows: u64) -> Result<String> {
+/// The error of a failed write of `path`.
+fn cannot_write(path: &Path) -> impl Fn(std::io::Error) -> Error + '_ {
+    move |e| Error::Config(format!("cannot write {}: {e}", path.display()))
+}
+
+/// `dbgen init`: writes [`init_text`] to `output`, which must not exist, or to standard
+/// output. An existing `output` is refused before the schema is read.
+pub fn init(config: &Config, rows: u64, output: Option<&Path>) -> Result<()> {
+    let Some(path) = output else {
+        print!("{}", init_text(config, rows)?);
+        return Ok(());
+    };
+    if path.exists() {
+        return Err(Error::Config(format!("{} exists; remove it first, or write to another file", path.display())));
+    }
+    write_file(path, &init_text(config, rows)?)?;
+    eprintln!("Wrote {}", path.display());
+    Ok(())
+}
+
+/// A starting configuration for the schema, every table listed with `rows` rows (tables
+/// the DDL seeds, or that only views write, as `existing`). The password of the database
+/// URL is replaced by `${DBGEN_PASSWORD}`.
+pub fn init_text(config: &Config, rows: u64) -> Result<String> {
     let schema = load_schema(config)?;
     let mut s = String::new();
     let source = if config.schema.is_empty() { "the database" } else { "the DDL files" };
@@ -138,22 +158,22 @@ pub fn init(config: &Config, rows: u64) -> Result<String> {
     }
     let g = &config.generation;
     let _ = writeln!(s, "\ngeneration:\n  seed: {}\n  history_days: {}", g.seed, g.history_days);
-    let _ = writeln!(
-        s,
-        "  end_time: \"{}\"",
-        g.end_time.clone().unwrap_or_else(|| crate::timeutil::Ymd(crate::timeutil::day_of(crate::timeutil::today_utc_midnight())).to_string())
-    );
+    let _ = match &g.end_time {
+        Some(end) => writeln!(s, "  end_time: \"{end}\""),
+        None => writeln!(s, "  end_time: \"{}\"", Ymd(day_of(today_utc_midnight()))),
+    };
     let _ = writeln!(s, "\ntables:");
     for t in &schema.tables {
-        let (value, note) = match () {
-            _ if !t.storage => ("skip".to_string(), " # stores no rows".to_string()),
-            _ if t.seeded => ("existing".to_string(), " # seeded by the DDL".to_string()),
-            _ => match &t.derived_by {
-                Some(view) => ("existing".to_string(), format!(" # written by {view}")),
-                None => (rows.to_string(), String::new()),
-            },
+        let key = yaml_key(&t.name);
+        let _ = if !t.storage {
+            writeln!(s, "  {key}: skip # stores no rows")
+        } else if t.seeded {
+            writeln!(s, "  {key}: existing # seeded by the DDL")
+        } else if let Some(view) = &t.derived_by {
+            writeln!(s, "  {key}: existing # written by {view}")
+        } else {
+            writeln!(s, "  {key}: {rows}")
         };
-        let _ = writeln!(s, "  {}: {value}{note}", yaml_key(&t.name));
     }
     Ok(s)
 }
@@ -207,7 +227,7 @@ pub fn render_schema(schema: &Schema) -> String {
             if let Some(d) = &c.default {
                 let _ = write!(extra, " {:?}", d.kind);
                 if let Some(sql) = &d.sql {
-                    let _ = write!(extra, " {}", sql.split_whitespace().collect::<Vec<_>>().join(" "));
+                    let _ = write!(extra, " {}", one_line(sql));
                 }
             }
             if let Some(f) = c.fixed {
@@ -216,20 +236,14 @@ pub fn render_schema(schema: &Schema) -> String {
             let _ = writeln!(s, "  {:<34} {:<36}{extra}", c.name, c.ty.to_string());
         }
         for k in &t.keys {
-            let parts: Vec<&str> = k
-                .parts
-                .iter()
-                .map(|p| match p {
-                    KeyPart::Column(c) | KeyPart::Expr(c) => c.as_str(),
-                })
-                .collect();
+            let parts: Vec<&str> = k.parts.iter().map(KeyPart::text).collect();
             let _ = writeln!(s, "  KEY {:?} ({})", k.kind, parts.join(", "));
         }
         for fk in &t.foreign_keys {
             let _ = writeln!(s, "  FOREIGN KEY ({}) -> {}({})", fk.columns.join(", "), fk.ref_table, fk.ref_columns.join(", "));
         }
         for ch in &t.checks {
-            let _ = writeln!(s, "  CHECK {}: {}", ch.name, ch.sql.split_whitespace().collect::<Vec<_>>().join(" "));
+            let _ = writeln!(s, "  CHECK {}: {}", ch.name, one_line(&ch.sql));
         }
         if let Some(p) = &t.partition_by {
             let _ = writeln!(s, "  PARTITION BY {}", p.sql);
@@ -241,8 +255,7 @@ pub fn render_schema(schema: &Schema) -> String {
 /// Compares the compiled schema with the live database: generated and read tables must
 /// exist with every DDL column. Column types must match exactly only when the backend's
 /// bulk format depends on them.
-fn check_live(db: &Database, schema: &Schema, plan: &Plan) -> Result<()> {
-    let live = db.live_columns().map_err(|e| e.into_error("reading the catalog"))?;
+fn check_live(db: &Database, schema: &Schema, plan: &Plan, live: &LiveColumns) -> Result<()> {
     let mut problems = Vec::new();
     let mut missing_tables = false;
     for (ti, tp) in plan.tables.iter().enumerate() {
@@ -289,8 +302,9 @@ fn check_live(db: &Database, schema: &Schema, plan: &Plan) -> Result<()> {
     Err(Error::Validation(message))
 }
 
-fn bullets(items: &[String]) -> String {
-    items.iter().map(|p| format!("  - {p}")).collect::<Vec<_>>().join("\n")
+/// The tables and columns of the live database.
+fn live_columns(db: &Database) -> Result<LiveColumns> {
+    db.live_columns().map_err(|e| e.into_error("reading the catalog"))
 }
 
 /// The server version. The first call to reach the server, so its error says whether the
@@ -314,13 +328,16 @@ struct Prepared {
 
 /// Connects, compiles the schema and builds the plan. With `create_schema`, a database
 /// that has none of the tables of the DDL files gets them first: every statement runs, in
-/// order, as `dbgen apply` would run them.
+/// order, as [`apply`] runs them.
 fn prepare(config: Config, create_schema: bool) -> Result<Prepared> {
     let db = Database::connect(&config)?;
     tracing::info!(target = %db.describe(), "connecting");
     let server_version = server_version(&db)?;
     let schema = load_schema_with(&config, &db)?;
-    let mut schema_pending = lacks_schema(&config, &db, &schema)?;
+    // The catalog tells an empty database from one that holds the schema, and is then
+    // compared with the schema: read once for both, unless the DDL runs in between.
+    let mut live = if config.schema.is_empty() || schema.tables.is_empty() { None } else { Some(live_columns(&db)?) };
+    let mut schema_pending = live.as_ref().is_some_and(|live| lacks_schema(&schema, live));
     if schema_pending && create_schema {
         tracing::info!(
             tables = schema.tables.len(),
@@ -331,6 +348,7 @@ fn prepare(config: Config, create_schema: bool) -> Result<Prepared> {
         run_ddl(&db, &schema, "creating the schema, ")?;
         tracing::info!(seconds = %format!("{:.1}", started.elapsed().as_secs_f64()), "schema created");
         schema_pending = false;
+        live = None;
     }
     // Until the DDL runs, the tables the plan reads rather than generates (seeded by the
     // DDL, for one) do not exist: the plan is built as without a database.
@@ -340,30 +358,37 @@ fn prepare(config: Config, create_schema: bool) -> Result<Prepared> {
         tracing::warn!("{w}");
     }
     if !schema_pending {
-        check_live(&db, &schema, &plan)?;
+        let live = match live {
+            Some(live) => live,
+            None => live_columns(&db)?,
+        };
+        check_live(&db, &schema, &plan, &live)?;
     }
     Ok(Prepared { config, schema, db, plan, server_version, schema_pending })
 }
 
-/// Whether the schema comes from DDL files and the database has none of its tables: an
-/// empty database, where `generate` runs the DDL before loading.
-fn lacks_schema(config: &Config, db: &Database, schema: &Schema) -> Result<bool> {
-    if config.schema.is_empty() || schema.tables.is_empty() {
-        return Ok(false);
-    }
-    let live = db.live_columns().map_err(|e| e.into_error("reading the catalog"))?;
-    Ok(!schema.tables.iter().any(|t| live.contains_key(&t.name)))
+/// Whether the database has none of the tables of the schema's DDL files: an empty
+/// database, where `generate` runs the DDL before loading.
+fn lacks_schema(schema: &Schema, live: &LiveColumns) -> bool {
+    !schema.tables.iter().any(|t| live.contains_key(&t.name))
 }
 
-/// What `validate` and `generate --dry-run` say about a database that `generate` would
-/// create the schema in.
-fn pending_schema_note(schema: &Schema) -> String {
-    format!(
-        "The database has none of the schema's tables: `dbgen generate` creates them first, running the {} statements \
-         of the DDL. Until then, the rows of the tables that are not generated (such as tables the DDL seeds) cannot \
-         be read, so the plan below leaves references to them out.",
-        schema.statements.len()
-    )
+/// What `dbgen validate` and a dry run print: the target, the plan (after a note when
+/// `generate` would create the schema first), the sample rows and the total.
+fn print_validation(p: &Prepared) -> Result<()> {
+    println!("Database: {} ({} {})", p.db.describe(), p.db.dialect().product(), p.server_version);
+    if p.schema_pending {
+        println!(
+            "The database has none of the schema's tables: `dbgen generate` creates them first, running the {} statements \
+             of the DDL. Until then, the rows of the tables that are not generated (such as tables the DDL seeds) cannot \
+             be read, so the plan below leaves references to them out.\n",
+            p.schema.statements.len()
+        );
+    }
+    println!("{}", p.plan.render(&p.schema));
+    println!("{}", check_samples(&p.plan)?);
+    println!("Total rows to generate: {}", crate::report::thousands(p.plan.total_rows()));
+    Ok(())
 }
 
 /// Runs every statement of the DDL against the database, in order, as written. Errors
@@ -400,23 +425,21 @@ fn check_samples(plan: &Plan) -> Result<String> {
 
 /// `dbgen validate`: everything short of writing.
 pub fn validate(config: Config) -> Result<()> {
-    let p = prepare(config, false)?;
-    println!("Database: {} ({} {})", p.db.describe(), p.db.dialect().product(), p.server_version);
-    if p.schema_pending {
-        println!("{}\n", pending_schema_note(&p.schema));
-    }
-    println!("{}", p.plan.render(&p.schema));
-    println!("{}", check_samples(&p.plan)?);
-    println!("Total rows to generate: {}", crate::report::thousands(p.plan.total_rows()));
-    Ok(())
+    print_validation(&prepare(config, false)?)
 }
 
-/// `dbgen apply` with the configuration file `config_path`.
+/// `dbgen generate --create-database`: creates the database if it does not exist.
+pub fn create_database(config: &Config) -> Result<()> {
+    Database::connect(config)?.create_database().map_err(|e| e.into_error("creating the database"))
+}
+
+/// [`apply_config`] with the configuration file `config_path`.
 pub fn apply(config_path: &Path, create_database: bool) -> Result<()> {
     apply_config(&Config::load(config_path)?, create_database)
 }
 
-/// `dbgen apply`: runs every statement of the DDL files against the database, in order.
+/// Runs every statement of the DDL files against the database, in order, as written:
+/// what `dbgen generate` does on an empty database, on any database.
 pub fn apply_config(config: &Config, create_database: bool) -> Result<()> {
     if config.schema.is_empty() {
         return Err(Error::Config("apply runs DDL files, and none are given: set `schema` (--schema)".into()));
@@ -440,7 +463,7 @@ pub struct GenerateOptions {
     pub config_path: PathBuf,
     /// Empty every generated table first.
     pub reset: bool,
-    /// Validate and print the plan, then stop.
+    /// Print what `dbgen validate` prints, then stop.
     pub dry_run: bool,
     /// Write the summary as JSON to this file.
     pub report: Option<PathBuf>,
@@ -450,8 +473,8 @@ pub struct GenerateOptions {
     pub verify: bool,
 }
 
-/// The result of `dbgen generate`. `summary` is absent after a dry run; `error` is set when
-/// the load or the verification failed after the load started.
+/// The result of `dbgen generate`, also printed by it. `summary` is absent after a dry run;
+/// `error` is set when the load or the verification failed after the load started.
 pub struct Outcome {
     pub summary: Option<Summary>,
     pub verification: Option<String>,
@@ -470,15 +493,11 @@ pub fn generate(opts: GenerateOptions) -> Result<Outcome> {
 pub fn generate_config(config: Config, opts: &GenerateOptions) -> Result<Outcome> {
     let started = Instant::now();
     let p = prepare(config, !opts.dry_run)?;
-    let samples = check_samples(&p.plan)?;
     if opts.dry_run {
-        if p.schema_pending {
-            println!("{}\n", pending_schema_note(&p.schema));
-        }
-        println!("{}", p.plan.render(&p.schema));
-        println!("{samples}");
+        print_validation(&p)?;
         return Ok(Outcome { summary: None, verification: None, error: None });
     }
+    check_samples(&p.plan)?;
     let fingerprint = p.plan.fingerprint(&p.schema);
     let state_path = state::path_for(&p.config, &p.db.state_key());
     let mut st = resume_state(&p, &fingerprint, &state_path, opts.reset)?;
@@ -514,7 +533,7 @@ pub fn generate_config(config: Config, opts: &GenerateOptions) -> Result<Outcome
     let interrupted = matches!(error, Some(Error::Interrupted));
     let finals: Vec<Option<u64>> = stats.tables.iter().map(|t| p.db.count(&t.name).ok()).collect();
     let tables = Summary::tables_from(&stats, &finals, interrupted);
-    if error.is_none() && !tables.iter().all(|t| t.final_rows == Some(t.target_rows)) {
+    if error.is_none() && !tables.iter().all(|t| t.status == TableStatus::Success) {
         error = Some(Error::Db("final row counts differ from the targets (see Final Rows)".into()));
     }
     if error.is_none() {
@@ -524,11 +543,10 @@ pub fn generate_config(config: Config, opts: &GenerateOptions) -> Result<Outcome
     }
     let mut verification = None;
     if opts.verify && error.is_none() {
-        let results = verify::run(&p.db, &p.schema, &p.plan);
+        // The row counts just taken (`stats.tables` follows `plan.generated()`).
+        let results = verify::run(&p.db, &p.schema, &p.plan, &finals);
         verification = Some(verify::render(&results));
-        if !verify::all_passed(&results) {
-            error = Some(Error::Verification("some verification checks failed".into()));
-        }
+        error = verify::failure(&results);
     }
     let summary = Summary {
         database: p.db.describe(),
@@ -551,6 +569,10 @@ pub fn generate_config(config: Config, opts: &GenerateOptions) -> Result<Outcome
     };
     if let Some(path) = &opts.report {
         write_json(path, &summary)?;
+    }
+    println!("{}", summary.render());
+    if let Some(v) = &verification {
+        println!("{v}");
     }
     Ok(Outcome { summary: Some(summary), verification, error })
 }
@@ -634,22 +656,21 @@ fn resume_state(p: &Prepared, fingerprint: &str, state_path: &Path, reset: bool)
 }
 
 fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<()> {
-    std::fs::write(path, serde_json::to_string_pretty(value).expect("serializable"))
-        .map_err(|e| Error::Config(format!("cannot write report {}: {e}", path.display())))
+    write_file(path, &serde_json::to_string_pretty(value).expect("serializable"))
 }
 
-/// `dbgen verify`. Returns whether every check passed.
-pub fn verify_only(config: &Config, report: Option<&Path>) -> Result<bool> {
+/// `dbgen verify`. Returns the failure of the checks, when one failed.
+pub fn verify_only(config: &Config, report: Option<&Path>) -> Result<Option<Error>> {
     let db = Database::connect(config)?;
     server_version(&db)?;
     let schema = load_schema_with(config, &db)?;
     let plan = plan::build(config, &schema, None)?;
-    let results = verify::run(&db, &schema, &plan);
+    let results = verify::run(&db, &schema, &plan, &[]);
     println!("{}", verify::render(&results));
     if let Some(path) = report {
         write_json(path, &results)?;
     }
-    Ok(verify::all_passed(&results))
+    Ok(verify::failure(&results))
 }
 
 #[cfg(all(test, feature = "clickhouse"))]

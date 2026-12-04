@@ -138,7 +138,7 @@ explains the rules.
 Print what dbgen understood:
 
 ```sh
-scripts/cargo-docker.sh run -- inspect --dialect example tests/fixtures/shop.example.sql
+scripts/cargo-docker.sh run -- inspect --dialect example -s tests/fixtures/shop.example.sql
 ```
 
 Every column should have the type you expect, and no column should be `Unsupported` unless it really cannot be
@@ -159,7 +159,7 @@ Eleven methods are required. Write them in this order, because each one is neede
 2. **`describe`, `state_key`, `version`.** `describe` names the target for messages, without a password.
    `state_key` names the resume state file: build it from host, port and database with `file_safe`. `version`
    is the first call that reaches the server. A missing database must fail here with `UnknownDatabase`.
-3. **`create_database`, `execute`, `query_rows`.** `dbgen apply` uses them. `create_database` connects without
+3. **`create_database`, `execute`, `query_rows`.** `dbgen generate --create-database` uses them on an empty database. `create_database` connects without
    the database (or to an administrative one) and creates it if it is missing.
 4. **`live_columns`.** One catalog query returning `(table, column, type)` rows, through `group_columns`. Include
    generated columns: core checks that every DDL column exists.

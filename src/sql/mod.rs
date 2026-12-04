@@ -313,6 +313,11 @@ fn parser_message(e: &ParserError) -> String {
     }
 }
 
+/// SQL text on one line, each run of whitespace made one space, for listings.
+pub fn one_line(sql: &str) -> String {
+    sql.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The last part of a possibly qualified name (`db.table` -> `table`).
 pub fn unqualified(name: &ObjectName) -> String {
     match name.0.last() {

@@ -28,10 +28,15 @@ pub enum Error {
 /// The result of a command step.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Problems as an indented list, one `  - ` line each, for error messages.
+pub fn bullets(items: &[String]) -> String {
+    items.iter().map(|p| format!("  - {p}")).collect::<Vec<_>>().join("\n")
+}
+
 impl Error {
     /// The process exit code: 2 for configuration, 3 for connection, 1 for load or
     /// verification, 130 for an interrupt.
-    pub fn exit_code(&self) -> i32 {
+    pub fn exit_code(&self) -> u8 {
         match self {
             Error::Config(_) | Error::Schema(_) | Error::Validation(_) => 2,
             Error::Connect(_) => 3,

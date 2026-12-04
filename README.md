@@ -3,7 +3,7 @@
 Fills a database with synthetic data, to stress-test whatever reads it at growing volumes. The schema comes from
 your DDL files (e.g. a migrations directory) or from the database itself; you set the rows per table. Keys are
 unique, references resolve, CHECK constraints hold, and the same seed always gives the same data. No production
-data is used, and the schema is only changed by `apply`, or by `generate` on an empty database.
+data is used, and the schema is only changed by `generate`, on an empty database.
 
 | Database | URL | Bulk loading |
 |---|---|---|
@@ -19,10 +19,9 @@ has a small shop schema for each database.
 
 ```bash
 make release                                                         # bin/dbgen (builds in Docker if host Rust < 1.100)
-bin/dbgen inspect  -c examples/shop/sqlite.yaml                      # schema and plan, no database needed
-bin/dbgen apply    -c examples/shop/sqlite.yaml --create-database    # create the database, run the DDL
-bin/dbgen validate -c examples/shop/sqlite.yaml                      # check everything, write nothing
-bin/dbgen generate -c examples/shop/sqlite.yaml --verify             # load, then verify
+bin/dbgen inspect  -c examples/shop/sqlite.yaml                               # schema and plan, no database needed
+bin/dbgen generate -c examples/shop/sqlite.yaml --create-database --verify    # create, run the DDL, load, verify
+bin/dbgen validate -c examples/shop/sqlite.yaml                               # check everything, write nothing
 ```
 
 `docker compose up -d` starts PostgreSQL (15432), MySQL (13306) and ClickHouse (18123) for the other
@@ -48,13 +47,12 @@ docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /wo
 | Command | What it does | Database |
 |---|---|---|
 | `inspect` | Prints the schema, and the plan if there are row targets. `-o FILE` writes the DDL as one script; without `--schema` this dumps a live schema. `--json` for JSON. | Read schema |
-| `init` | Writes a configuration listing every table (`--rows N`, `-o FILE`, `--force`). | Read schema |
+| `init` | Writes a configuration listing every table (`--default-rows N`, `-o FILE`, which must not exist). | Read schema |
 | `validate` | Checks settings against schema and database, generates sample rows, prints the plan. | Read |
-| `apply` | Runs every DDL statement as written (`--create-database`). Re-runs succeed only if the DDL is idempotent. | Written |
 | `generate` | Loads rows. Resumes interrupted runs. Runs the DDL first on an empty database. | Written |
 | `verify` | Checks row counts, unique keys, references and CHECKs. | Read |
 
-Flags override the configuration file:
+Flags override the configuration file; every other setting is a key of the file:
 
 | Flag | Setting |
 |---|---|
@@ -62,14 +60,13 @@ Flags override the configuration file:
 | `-d, --database URL` (or `DBGEN_DATABASE`), `--dialect NAME` | `database`, `dialect` |
 | `-s, --schema PATH` (repeatable) | `schema`. None: read from the database. |
 | `-r, --rows TABLE=N` (repeatable or comma-separated; `N` may be `existing`/`skip`) | an entry of `tables` |
-| `--default-rows`, `--seed`, `--history-days`, `--end-time`, `--null-rate`, `--batch-size`, `-w, --workers`, `--table-concurrency`, `--max-retries`, `--state-file` | the `generation` key of the same name |
-| `--strict-tables` | `generation.missing_tables: error` |
+| `--default-rows N` | `generation.default_rows` |
+| `generate`: `--create-database` | Creates the database if it does not exist. |
 | `generate`: `--fresh` | **Empties every generated table first.** |
-| `generate`: `--dry-run`, `--verify`, `--no-progress`, `--report FILE` | Plan only; verify after load; log lines instead of bars; JSON summary (also on `verify`) |
+| `generate`: `--verify`, `--report FILE` | Verify after the load; JSON summary (also on `verify`, with the check results) |
 
-Flag paths are relative to the current directory, configuration paths to the file. `--log-level` (or `DBGEN_LOG`,
-accepts filters like `dbgen=debug,info`) and `--log-format pretty|json`. Logs go to stderr; plan, summary and check
-results to stdout.
+Flag paths are relative to the current directory, configuration paths to the file. `--log-level` (or `DBGEN_LOG`)
+accepts filters like `dbgen=debug,info`. Logs go to stderr; plan, summary and check results to stdout.
 
 ## Configuration
 
@@ -112,12 +109,12 @@ and PostgreSQL enums and domains. An `INSERT` marks its table as seeded referenc
 `CREATE MATERIALIZED VIEW ... TO target` marks the target as view-written. Everything else is ignored
 (`inspect` lists it).
 
-- **Empty database:** `generate` runs the whole DDL first, like `apply`. The database must exist. A database holding
-  only some of the tables is refused; if a statement fails, empty the database before retrying. `validate` and
-  `--dry-run` write nothing and skip checks on references to non-generated tables, unreadable until the DDL runs.
+- **Empty database:** `generate` runs the whole DDL first, every statement in order and as written. The database
+  must exist, or `--create-database` creates it. A database holding only some of the tables is refused; if a
+  statement fails, empty the database before retrying. `validate` writes nothing and skips checks on references
+  to non-generated tables, unreadable until the DDL runs.
 - **No `schema`:** the DDL is read from the database (PostgreSQL catalogs, MySQL `SHOW CREATE TABLE`, SQLite
-  `sqlite_schema`, ClickHouse `system.tables`). Seeded tables cannot be detected: mark them `existing`. `apply`
-  needs DDL files.
+  `sqlite_schema`, ClickHouse `system.tables`). Seeded tables cannot be detected: mark them `existing`.
 
 ### `generation`
 
@@ -241,7 +238,7 @@ Run the same command again; only uncommitted batches are inserted.
 
 ## Monitoring and verification
 
-A terminal gets progress bars; otherwise (CI, `nohup`, `--no-progress`) periodic log lines. In the summary,
+A terminal gets progress bars; otherwise (CI, `nohup`, output redirected) periodic log lines. In the summary,
 `Inserted` `20,000+30,000` means 30,000 came from an earlier run; `Final` is an exact `COUNT(*)`; `Rows/s` is per
 table with shared workers (use the total); `Status` is `Success`, `Mismatch` or `Incomplete`.
 

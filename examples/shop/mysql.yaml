@@ -1,8 +1,7 @@
 # The shop schema in mysql, loaded with synthetic data.
 #
 #   docker compose up -d mysql
-#   bin/dbgen apply    -c examples/shop/mysql.yaml --create-database
-#   bin/dbgen generate -c examples/shop/mysql.yaml --verify
+#   bin/dbgen generate -c examples/shop/mysql.yaml --create-database --verify
 database: "mysql://root:dbgen@localhost:13306/shop"
 schema: ../../tests/fixtures/shop.mysql.sql
 

@@ -7,14 +7,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::config::{ColumnConfig, Config, Distribution, MissingTables, TableTarget, Via, yaml_str};
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, bullets};
 use crate::expr::{CExpr, Compiler, EvalCtx, cast};
 use crate::generator::domain::{self, Domain, TextKind, Unique, default_domain, domain_nth, domain_size};
 use crate::generator::perm::Perm;
 use crate::generator::{CheckGen, ColGen, Component, ExistingRows, Mutability, Pick, ProductGen, RelGen, Row, Strategy, TableGen, World};
 use crate::rng::{hash, tag};
 use crate::schema::{DataType, KeyPart, Schema, Table};
-use crate::sql::DefaultKind;
+use crate::sql::{DefaultKind, one_line};
 use crate::timeutil::{Rfc3339, US_PER_DAY, US_PER_HOUR, US_PER_MIN, US_PER_SEC, parse_duration, parse_instant, today_utc_midnight};
 use crate::value::Value;
 
@@ -152,7 +152,7 @@ pub fn build(config: &Config, schema: &Schema, rows: Option<&dyn RowSource>) -> 
     check_reference_ranges(&world, &mut found.problems);
     detect_cycles(&world, schema, &mut found.problems);
     if !found.problems.is_empty() {
-        return Err(Error::Validation(found.problems.iter().map(|p| format!("  - {p}")).collect::<Vec<_>>().join("\n")));
+        return Err(Error::Validation(bullets(&found.problems)));
     }
 
     let relations = drafts.iter().zip(through).map(|(d, through)| RelationInfo { through, ..d.info(schema) }).collect();
@@ -1690,7 +1690,7 @@ impl Plan {
                 let _ = writeln!(s, "  {:<32} {:<36} {}", col.name, t.columns[c].ty.to_string(), col.describe);
             }
             for ch in &tg.checks {
-                let _ = writeln!(s, "  CHECK {}: {}", ch.name, ch.sql.split_whitespace().collect::<Vec<_>>().join(" "));
+                let _ = writeln!(s, "  CHECK {}: {}", ch.name, one_line(&ch.sql));
             }
         }
         if !self.warnings.is_empty() {

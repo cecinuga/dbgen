@@ -1,8 +1,7 @@
 # The shop schema in clickhouse, loaded with synthetic data.
 #
 #   docker compose up -d clickhouse
-#   bin/dbgen apply    -c examples/shop/clickhouse.yaml --create-database
-#   bin/dbgen generate -c examples/shop/clickhouse.yaml --verify
+#   bin/dbgen generate -c examples/shop/clickhouse.yaml --create-database --verify
 database: "http://dbgen:dbgen@localhost:18123/shop"
 schema: ../../tests/fixtures/shop.sql
 

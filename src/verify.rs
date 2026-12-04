@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use serde::Serialize;
 
 use crate::db::Database;
+use crate::error::Error;
 use crate::plan::Plan;
 use crate::schema::{KeyPart, Schema};
 
@@ -37,24 +38,27 @@ fn counted(name: String, sql: &str, db: &Database, what: &str) -> CheckResult {
 }
 
 /// Runs every check on the generated tables. Checks on empty tables are skipped.
-pub fn run(db: &Database, schema: &Schema, plan: &Plan) -> Vec<CheckResult> {
+/// `known_counts`, in the order of [`Plan::generated`], are row counts the caller has just
+/// taken; tables without one are counted.
+pub fn run(db: &Database, schema: &Schema, plan: &Plan, known_counts: &[Option<u64>]) -> Vec<CheckResult> {
     let mut out = Vec::new();
     let mut counts = std::collections::HashMap::new();
-    for (ti, tg) in plan.generated() {
+    for (gi, (ti, tg)) in plan.generated().enumerate() {
         let t = &schema.tables[ti];
-        let count = match db.count(&t.name) {
+        let name = format!("rows.{}", t.name);
+        let count = match known_counts.get(gi).copied().flatten().map_or_else(|| db.count(&t.name), Ok) {
             Ok(n) => n,
             Err(e) => {
-                out.push(CheckResult { name: format!("rows.{}", t.name), status: CheckStatus::Error, violations: None, detail: e.message });
+                out.push(CheckResult { name, status: CheckStatus::Error, violations: None, detail: e.message });
                 continue;
             }
         };
         counts.insert(ti, count);
         out.push(if count == tg.rows {
-            CheckResult { name: format!("rows.{}", t.name), status: CheckStatus::Pass, violations: Some(0), detail: format!("{count} rows") }
+            CheckResult { name, status: CheckStatus::Pass, violations: Some(0), detail: format!("{count} rows") }
         } else {
             CheckResult {
-                name: format!("rows.{}", t.name),
+                name,
                 status: CheckStatus::Fail,
                 violations: Some(count.abs_diff(tg.rows)),
                 detail: format!("{count} rows, expected {}", tg.rows),
@@ -72,17 +76,7 @@ pub fn run(db: &Database, schema: &Schema, plan: &Plan) -> Vec<CheckResult> {
                     KeyPart::Expr(s) => s.clone(),
                 })
                 .collect();
-            let name = format!(
-                "unique.{}.({})",
-                t.name,
-                key.parts
-                    .iter()
-                    .map(|p| match p {
-                        KeyPart::Column(c) | KeyPart::Expr(c) => c.as_str(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            );
+            let name = format!("unique.{}.({})", t.name, key.parts.iter().map(KeyPart::text).collect::<Vec<_>>().join(", "));
             out.push(counted(name, &db.duplicates_sql(t, &parts), db, "duplicate rows"));
         }
         if let Some(sql) = db.collapsed_sql(t) {
@@ -125,7 +119,8 @@ pub fn render(results: &[CheckResult]) -> String {
     s
 }
 
-/// Whether no check failed or errored.
-pub fn all_passed(results: &[CheckResult]) -> bool {
-    results.iter().all(|r| matches!(r.status, CheckStatus::Pass | CheckStatus::Skip))
+/// The failure of the checks, when one failed or errored.
+pub fn failure(results: &[CheckResult]) -> Option<Error> {
+    let passed = results.iter().all(|r| matches!(r.status, CheckStatus::Pass | CheckStatus::Skip));
+    (!passed).then(|| Error::Verification("some verification checks failed".into()))
 }

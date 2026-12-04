@@ -1,8 +1,7 @@
 # Reporting DWH (ClickHouse), from the ETL's migrations.
 #
-#   bin/dbgen apply    -c examples/reporting/dbgen.yaml --create-database
 #   bin/dbgen validate -c examples/reporting/dbgen.yaml
-#   bin/dbgen generate -c examples/reporting/dbgen.yaml --verify
+#   bin/dbgen generate -c examples/reporting/dbgen.yaml --create-database --verify
 database: "http://dbgen:dbgen@localhost:18123/reporting_dwh"
 schema: ../../../reporting-etl-service/sql/migrations
 

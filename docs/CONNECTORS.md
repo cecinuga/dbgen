@@ -110,7 +110,7 @@ conformance suite tests each one it can.
    | `Failed` | Deterministic: retrying fails the same way (constraint violation, syntax, bad value). | Stops the load. |
    | `Transient` | Nothing was written, or the server was briefly unable to serve (deadlock, lock timeout, too many connections). | Retries the batch up to `max_retries` times, with a growing wait. |
    | `Unreachable` | No answer from the server. | Retries during a load. Fails when connecting (exit code 3). |
-   | `UnknownDatabase` | The server is up, the database is missing. | Fails, suggesting `dbgen apply --create-database`. |
+   | `UnknownDatabase` | The server is up, the database is missing. | Fails, suggesting `dbgen generate --create-database`. |
 
    A failure misclassified as transient retries a hopeless batch `max_retries` times. A transient failure
    misclassified as failed stops a load that would have succeeded.
